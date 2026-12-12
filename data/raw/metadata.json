@@ -1,0 +1,33 @@
+{
+  "project": "NEXASPHERE",
+  "project_number": "101192912",
+  "start_timestamp_utc": "2026-05-11T12:06:16Z",
+  "end_timestamp_utc": "2026-05-18T12:07:03Z",
+  "os_version": "Linux-5.15.0-101-generic-x86_64-with-glibc2.35",
+  "client_ip": "192.168.1.166",
+  "edge_device_model": "HP Compaq 8510w",
+  "connection_type": "Ethernet",
+  "starlink_antenna_model": "rev4_catapult_proto1",
+  "starlink_firmware_version": "2026.04.30.mr79307.1",
+  "dish_ip": "192.168.100.1",
+  "dish_port": 9200,
+  "duration_hours": 168,
+  "measurement_interval_sec": 60,
+  "throughput_every_n_cycles": 5,
+  "ping_targets": [
+    "8.8.8.8",
+    "1.1.1.1"
+  ],
+  "ping_count_per_cycle": 20,
+  "traffic_protocol": "TCP",
+  "iperf3_test_duration_sec": 20,
+  "iperf3_servers": [
+    "ping.online.net:5200",
+    "speedtest.init7.net:5201",
+    "speedtest.wtnet.de:5200",
+    "speedtest.serverius.net:5002",
+    "iperf.he.net:5201"
+  ],
+  "iperf3_version": "iperf 3.9 (cJSON 1.7.13)",
+  "speedtest_cli_version": "speedtest-cli 2.1.3\nPython 3.10.12 (main, Mar  3 2026, 11:56:32) [GCC 11.4.0]"
+}
