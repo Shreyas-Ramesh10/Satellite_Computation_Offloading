@@ -1,0 +1,11 @@
+# Python caches (regenerated automatically)
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Virtual environments
+.venv/
+venv/
+
+# Local project archive
+Project_ZIP.zip

@@ -1,3 +1,4 @@
-# Versions the data pipeline was developed and tested with (Python 3.13).
+# Versions the project was developed and tested with (Python 3.13).
+numpy==2.3.2
 pandas==3.1.2
 pytest==8.3.5
