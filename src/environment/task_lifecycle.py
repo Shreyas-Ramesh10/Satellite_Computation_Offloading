@@ -1,18 +1,10 @@
-"""Task states, the allowed transitions, and the record kept for each task.
+"""Routes, resources, and the timing record kept for each task.
 
-Local:   CREATED -> LOCAL_QUEUED -> LOCAL_EXECUTING -> COMPLETED
-Remote:  CREATED -> UPLOAD_QUEUED -> UPLOADING -> EDGE_QUEUED -> EDGE_EXECUTING
-                 -> DOWNLOAD_QUEUED -> DOWNLOADING -> COMPLETED
+A task's progress is fully described by when it queued, started and ended at
+each resource, so no separate state machine is needed:
 
-Signal travel time (half an RTT each way) has no state of its own:
-
-* UPLOADING lasts until the data has ARRIVED at the server, which is half an
-  RTT after the uplink was released.
-* DOWNLOAD_QUEUED begins when the server finishes, so it includes the half RTT
-  before the result joins the downlink queue.
-
-``StageTimes`` describes resource use only and excludes travel. For exact
-timing, use the stages rather than the states.
+    Local route:   LOCAL_CPU
+    Remote route:  UPLINK -> EDGE_CPU -> DOWNLINK
 """
 
 from dataclasses import dataclass, field
@@ -35,36 +27,15 @@ class ResourceName(Enum):
     DOWNLINK = "downlink"
 
 
-class TaskState(Enum):
-    CREATED = "created"
-    LOCAL_QUEUED = "local_queued"
-    LOCAL_EXECUTING = "local_executing"
-    UPLOAD_QUEUED = "upload_queued"
-    UPLOADING = "uploading"
-    EDGE_QUEUED = "edge_queued"
-    EDGE_EXECUTING = "edge_executing"
-    DOWNLOAD_QUEUED = "download_queued"
-    DOWNLOADING = "downloading"
-    COMPLETED = "completed"
-
-
-ALLOWED_TRANSITIONS = {
-    TaskState.CREATED: {TaskState.LOCAL_QUEUED, TaskState.UPLOAD_QUEUED},
-    TaskState.LOCAL_QUEUED: {TaskState.LOCAL_EXECUTING},
-    TaskState.LOCAL_EXECUTING: {TaskState.COMPLETED},
-    TaskState.UPLOAD_QUEUED: {TaskState.UPLOADING},
-    TaskState.UPLOADING: {TaskState.EDGE_QUEUED},
-    TaskState.EDGE_QUEUED: {TaskState.EDGE_EXECUTING},
-    TaskState.EDGE_EXECUTING: {TaskState.DOWNLOAD_QUEUED},
-    TaskState.DOWNLOAD_QUEUED: {TaskState.DOWNLOADING},
-    TaskState.DOWNLOADING: {TaskState.COMPLETED},
-    TaskState.COMPLETED: set(),
+ROUTE_STAGES = {
+    Route.LOCAL: (ResourceName.LOCAL_CPU,),
+    Route.REMOTE: (ResourceName.UPLINK, ResourceName.EDGE_CPU, ResourceName.DOWNLINK),
 }
 
 
 @dataclass
 class StageTimes:
-    """When a task used one resource. None means "has not happened (yet)"."""
+    """When a task used one resource. None means "not before the horizon"."""
 
     queued_s: float
     started_s: float | None = None
@@ -87,29 +58,29 @@ class TaskRecord:
     arrival_s: float
     task: Task
     route: Route | None = None
-    state: TaskState = TaskState.CREATED
     stages: dict[ResourceName, StageTimes] = field(default_factory=dict)
-    history: list[tuple[float, TaskState]] = field(default_factory=list)
-
-    def __post_init__(self) -> None:
-        self.history.append((self.arrival_s, self.state))
-
-    def transition(self, new_state: TaskState, time_s: float) -> None:
-        """Move to ``new_state``, refusing illegal steps and time travel."""
-        if new_state not in ALLOWED_TRANSITIONS[self.state]:
-            raise ValueError(
-                f"Task {self.task_id}: illegal transition {self.state.name} -> {new_state.name}"
-            )
-        if time_s < self.history[-1][0]:
-            raise ValueError(f"Task {self.task_id}: transition would go back in time")
-        self.state = new_state
-        self.history.append((time_s, new_state))
 
     @property
     def completed_s(self) -> float | None:
-        return self.history[-1][0] if self.state is TaskState.COMPLETED else None
+        if self.route is None:
+            return None
+        last_stage = self.stages.get(ROUTE_STAGES[self.route][-1])
+        return None if last_stage is None else last_stage.ended_s
 
     @property
     def latency_s(self) -> float | None:
         """End-to-end time from arrival, or None if the task is unfinished."""
         return None if self.completed_s is None else self.completed_s - self.arrival_s
+
+    @property
+    def status(self) -> str:
+        """Where the task was at the horizon, e.g. "completed" or "uplink_queued"."""
+        if self.completed_s is not None:
+            return "completed"
+        if not self.stages:
+            return "not_started"
+        name, stage = list(self.stages.items())[-1]
+        if stage.started_s is None:
+            return f"{name.value}_queued"
+        # Between two resources the task is travelling for half an RTT.
+        return f"{name.value}_active" if stage.ended_s is None else f"{name.value}_left"

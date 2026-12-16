@@ -48,7 +48,7 @@ def task_table(result: SimulationResult) -> pd.DataFrame:
             "task_id": record.task_id,
             "arrival_s": record.arrival_s,
             "route": None if record.route is None else record.route.name.lower(),
-            "final_state": record.state.value,
+            "status": record.status,
             "completed": record.completed_s is not None,
             "completed_s": record.completed_s,
             "latency_s": record.latency_s,
@@ -86,6 +86,18 @@ def _travel_s(record: TaskRecord) -> float:
     return total
 
 
+def _utilization(result: SimulationResult, name: ResourceName) -> float:
+    """Share of the episode in which a resource was busy."""
+    busy_s = 0.0
+    for record in result.records:
+        stage = record.stages.get(name)
+        if stage is not None and stage.started_s is not None:
+            # A service cut off by the horizon was busy until then.
+            end_s = result.horizon_s if stage.ended_s is None else stage.ended_s
+            busy_s += end_s - stage.started_s
+    return busy_s / result.horizon_s
+
+
 def summarize(result: SimulationResult) -> dict[str, float]:
     """Return totals for one episode. Undefined averages are NaN, never zero."""
     arrived = len(result.records)
@@ -118,7 +130,6 @@ def summarize(result: SimulationResult) -> dict[str, float]:
         "completed_p95_latency_s": latencies.quantile(0.95),
         "completed_mean_waiting_s": waits.mean(),
     }
-    for name, log in result.service_log.items():
-        busy_s = sum(interval.end_s - interval.start_s for interval in log)
-        summary[f"{name.value}_utilization"] = busy_s / result.horizon_s
+    for name in ResourceName:
+        summary[f"{name.value}_utilization"] = _utilization(result, name)
     return summary

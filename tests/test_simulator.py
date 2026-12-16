@@ -1,11 +1,13 @@
-"""Tests for the simulator, lifecycle, workload and metrics: python -m pytest
+"""Tests for the simulator, workload and metrics. Run with: python -m pytest
 
 Hand-calculated scenarios use round numbers: local CPU 1 GHz, edge CPU 10 GHz,
 40 Mbps up, 80 Mbps down, and 40 ms RTT (20 ms each way).
 """
 
+import json
 import math
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
@@ -16,9 +18,9 @@ from src.environment.compute_model import (
 )
 from src.environment.network_model import NetworkConditions, network_time
 from src.environment.network_trace import NetworkTrace, TraceCoverageError
-from src.environment.simulator import OffloadingSimulator, Resource
+from src.environment.simulator import OffloadingSimulator
 from src.environment.task_generator import Task
-from src.environment.task_lifecycle import ResourceName, Route, TaskRecord, TaskState
+from src.environment.task_lifecycle import ResourceName, Route
 from src.environment.workload import EXPLORATORY_ARRIVAL_RATES, Arrival, generate_workload
 from src.evaluation.metrics import summarize, task_table
 from tests.trace_factory import READY_S, make_trace
@@ -104,6 +106,19 @@ def test_downlink_contention_delays_the_second_task():
     assert times(records[1], DOWNLINK) == (2.14, 3.14, 5.14)
 
 
+def test_later_data_cannot_overtake_when_rtt_drops():
+    # RTT falls from 1000 ms to 40 ms at trace time 360 s = episode time 60 s.
+    trace = make_trace(changes={(5, "rtt_ms"): 1000.0})
+    small = Task(input_mb=0.5, output_mb=0, cpu_cycles=1e9, deadline_s=9)  # 0.1 s up, 0.1 s edge
+    records = simulator(
+        [(59.85, small), (59.95, small)], trace=trace, start_s=300.0
+    ).run(always(1)).records
+    # Task 0 is sent at 59.95 and arrives at 60.45. Task 1 is sent at 60.05 and
+    # would arrive at 60.07, but delivery is in order, so it arrives at 60.45 too.
+    assert times(records[0], EDGE_CPU) == (60.45, 60.45, 60.55)
+    assert times(records[1], EDGE_CPU) == (60.45, 60.55, 60.65)
+
+
 def test_routes_do_not_block_each_other():
     actions = iter([0, 1])
     records = simulator([(0.0, TASK), (0.0, TASK)]).run(lambda _: next(actions)).records
@@ -157,45 +172,6 @@ def test_simultaneous_arrivals_see_each_other_in_id_order():
     assert seen == [(0, 0, 0), (1, 0, 1), (2, 1, 2)]
 
 
-def test_resource_refuses_overlapping_service():
-    resource = Resource(LOCAL_CPU)
-    for task_id in (0, 1):
-        resource.enqueue(TaskRecord(task_id, 0.0, TASK), 0.0)
-    assert not resource.is_busy
-    resource.start_next(0.0, 1.0)
-    assert resource.is_busy
-    with pytest.raises(RuntimeError, match="two tasks"):
-        resource.start_next(0.5, 1.0)
-    resource.finish(1.0)
-    assert not resource.is_busy
-
-
-# --- Lifecycle ------------------------------------------------------------
-
-def test_both_routes_visit_exactly_the_documented_states():
-    s = TaskState
-    local = simulator([(0.0, TASK)]).run(always(0)).records[0]
-    assert [state for _, state in local.history] == [
-        s.CREATED, s.LOCAL_QUEUED, s.LOCAL_EXECUTING, s.COMPLETED,
-    ]
-    remote = simulator([(0.0, TASK)]).run(always(1)).records[0]
-    assert [state for _, state in remote.history] == [
-        s.CREATED, s.UPLOAD_QUEUED, s.UPLOADING, s.EDGE_QUEUED, s.EDGE_EXECUTING,
-        s.DOWNLOAD_QUEUED, s.DOWNLOADING, s.COMPLETED,
-    ]
-
-
-def test_illegal_transitions_are_rejected():
-    record = TaskRecord(0, 5.0, TASK)
-    with pytest.raises(ValueError, match="illegal"):
-        record.transition(TaskState.EDGE_EXECUTING, 6.0)
-    with pytest.raises(ValueError, match="back in time"):
-        record.transition(TaskState.LOCAL_QUEUED, 4.0)
-    record.transition(TaskState.LOCAL_QUEUED, 5.0)
-    with pytest.raises(ValueError, match="illegal"):
-        record.transition(TaskState.UPLOADING, 6.0)
-
-
 # --- Observation ----------------------------------------------------------
 
 def test_observed_backlog_of_a_busy_system():
@@ -214,14 +190,17 @@ def test_observed_backlog_of_a_busy_system():
     assert not observation.edge_cpu.busy and observation.edge_cpu.backlog == 0
 
 
-def test_travelling_tasks_are_visible():
-    sim = simulator([(0.0, TASK), (1.01, TASK), (1.43, TASK)])
+def test_observation_hides_planned_work_until_it_happens():
+    # At 0.5 s task 0 is uploading. Its edge and downlink times are already
+    # calculated internally, but must not be visible yet.
+    sim = simulator([(0.0, TASK), (0.5, TASK), (1.2, TASK)])
     sim.reset()
     second = sim.step(1)
-    assert (second.tasks_travelling_to_edge, second.tasks_travelling_to_device) == (1, 0)
-    assert not second.uplink.busy
-    third = sim.step(0)
-    assert (third.tasks_travelling_to_edge, third.tasks_travelling_to_device) == (0, 1)
+    assert not second.edge_cpu.busy and second.edge_cpu.backlog == 0
+    assert not second.downlink.busy and second.downlink.queue_length == 0
+    third = sim.step(0)  # at 1.2 s the edge has been working since 1.02 s
+    assert third.edge_cpu.busy
+    assert third.edge_cpu.backlog == pytest.approx(0.22)
 
 
 def test_observations_do_not_depend_on_the_future():
@@ -261,8 +240,8 @@ def test_unfinished_tasks_are_kept_and_classified():
         (3.0, local_task(4, deadline_s=50)),   # waiting; undecided
     ]
     result = simulator(arrivals, horizon_s=4.0).run(always(0))
-    assert [r.state for r in result.records] == [
-        TaskState.COMPLETED, TaskState.LOCAL_QUEUED, TaskState.LOCAL_QUEUED,
+    assert [r.status for r in result.records] == [
+        "completed", "local_cpu_queued", "local_cpu_queued",
     ]
     summary = summarize(result)
     assert (summary["arrived"], summary["completed"], summary["unfinished"]) == (3, 1, 2)
@@ -278,7 +257,8 @@ def test_service_cut_off_by_the_horizon_counts_as_busy_time():
     result = simulator([(0.0, TASK)], horizon_s=10.0).run(always(0))
     assert summarize(result)["local_cpu_utilization"] == pytest.approx(0.4)
     result = simulator([(0.0, local_task(50))], horizon_s=10.0).run(always(0))
-    assert result.service_log[LOCAL_CPU] == ((0, 0.0, 10.0, False),)
+    assert result.records[0].status == "local_cpu_active"
+    assert result.records[0].stages[LOCAL_CPU].ended_s is None
     assert summarize(result)["local_cpu_utilization"] == pytest.approx(1)
 
 
@@ -326,28 +306,30 @@ def test_workload_matches_the_requested_rate(rate):
 
 # --- Whole-system checks --------------------------------------------------
 
-def recompute_completion(result):
-    """Recalculate every completion time without using the event engine.
+REFERENCE = json.loads(
+    (Path(__file__).parent / "simulator_reference.json").read_text(encoding="utf-8")
+)
 
-    For a FCFS server, each task starts when it has joined the queue AND the
-    previous task is done. The trace is constant, so durations are known too.
+
+@pytest.mark.parametrize(
+    "case", REFERENCE["cases"], ids=lambda c: f"{c['rate']}-{c['policy']}-{c['start_s']:.0f}"
+)
+def test_results_match_the_event_driven_simulator(case):
+    """The reference was produced by a separate implementation (see the file's note).
+
+    RTT and throughput change during the episodes, and the edge CPU is slowed
+    down so that its queue matters as well.
     """
-    expected, free = {}, dict.fromkeys(ResourceName, 0.0)
-
-    def serve(name, queued_s, duration_s):
-        free[name] = max(queued_s, free[name]) + duration_s
-        return free[name]
-
-    for r in sorted(result.records, key=lambda r: (r.arrival_s, r.task_id)):
-        if r.route is Route.LOCAL:
-            duration = local_execution_time_s(r.task.cpu_cycles, COMPUTE)
-            expected[r.task_id] = serve(LOCAL_CPU, r.arrival_s, duration)
-        else:
-            # With a constant RTT, tasks keep their order through all stages.
-            sent = serve(UPLINK, r.arrival_s, r.task.input_mb * 8 / 40)
-            done = serve(EDGE_CPU, sent + 0.02, r.task.cpu_cycles / 10e9)
-            expected[r.task_id] = serve(DOWNLINK, done + 0.02, r.task.output_mb * 8 / 80)
-    return expected
+    changes = {(cycle, column): value for cycle, column, value in REFERENCE["trace_changes"]}
+    workload = generate_workload(case["rate"], 100, seed=21)
+    network = NetworkTrace(make_trace(changes=changes))
+    sim = OffloadingSimulator(workload, network, ComputeConfig(1.5, 2.0), 100, case["start_s"])
+    result = sim.run(always(1) if case["policy"] == "remote" else lambda o: o.task_id % 2)
+    expected = case["completed_s"]
+    assert [r.completed_s is None for r in result.records] == [c is None for c in expected]
+    assert [r.completed_s for r in result.records if r.completed_s is not None] == pytest.approx(
+        [c for c in expected if c is not None], rel=1e-12
+    )
 
 
 @pytest.mark.parametrize("rate", EXPLORATORY_ARRIVAL_RATES.values())
@@ -358,19 +340,15 @@ def test_random_episode_is_consistent(rate):
     policy = lambda observation: observation.task_id % 2
     result = sim.run(policy)
 
-    # No task disappears, and the engine agrees with the independent calculation.
+    # No task disappears.
     assert [r.task_id for r in result.records] == [a.task_id for a in workload]
-    for task_id, completion_s in recompute_completion(result).items():
-        record = result.records[task_id]
-        if completion_s <= horizon_s:
-            assert record.completed_s == pytest.approx(completion_s)
-        else:
-            assert record.completed_s is None
 
-    for name, log in result.service_log.items():
+    for name in ResourceName:
         # One service at a time, in the order in which tasks joined the queue.
-        assert all(a.end_s <= b.start_s for a, b in zip(log, log[1:]))
-        queued = [result.records[i.task_id].stages[name].queued_s for i in log]
+        stages = [r.stages[name] for r in result.records if name in r.stages]
+        served = sorted((s for s in stages if s.started_s is not None), key=lambda s: s.started_s)
+        assert all(a.ended_s <= b.started_s for a, b in zip(served, served[1:]))
+        queued = [s.queued_s for s in served]
         assert queued == sorted(queued)
 
     # Nothing happens before arrival, and stages follow each other in time.

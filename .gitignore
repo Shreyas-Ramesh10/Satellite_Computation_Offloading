@@ -7,5 +7,5 @@ __pycache__/
 .venv/
 venv/
 
-# Local project archive
-Project_ZIP.zip
+# Local project archives and saved models (never tracked)
+*.zip

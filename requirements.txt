@@ -1,4 +1,6 @@
 # Versions the project was developed and tested with (Python 3.13).
 numpy==2.3.2
 pandas==3.1.2
+gymnasium==1.4.0
+stable-baselines3==2.9.2
 pytest==8.3.5

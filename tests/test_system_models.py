@@ -15,7 +15,6 @@ from src.environment.compute_model import (
 )
 from src.environment.network_model import (
     NetworkConditions,
-    measured_conditions,
     network_time,
     observed_conditions,
     transfer_time_s,
@@ -102,19 +101,9 @@ def trace():
     })
 
 
-def test_measured_conditions_come_from_the_same_cycle(trace):
-    assert measured_conditions(trace, 2) == NetworkConditions(50, 250, 22)
-    assert measured_conditions(trace, 0, tool="iperf3") == NetworkConditions(9, 150, 20)
-
-
-def test_measured_conditions_without_a_usable_test_are_none(trace):
-    assert measured_conditions(trace, 1) is None                 # no test in this cycle
-    assert measured_conditions(trace, 2, tool="iperf3") is None  # suspect zero
-
-
 def test_partly_missing_measurement_is_none(trace):
-    trace.loc[2, "speedtest_dl_mbps"] = float("nan")
-    assert measured_conditions(trace, 2) is None
+    trace.loc[2, "speedtest_dl_mbps_prev"] = float("nan")
+    assert observed_conditions(trace, 2) is None
 
 
 def test_observed_conditions_use_only_past_information(trace):
@@ -143,13 +132,12 @@ def test_missing_previous_rtt_is_none(trace):
     assert observed_conditions(trace, 2) is None
 
 
-@pytest.mark.parametrize("read", [measured_conditions, observed_conditions])
-def test_invalid_trace_requests_are_rejected(trace, read):
+def test_invalid_trace_requests_are_rejected(trace):
     for position in [-1, 4]:
         with pytest.raises(IndexError):
-            read(trace, position)
+            observed_conditions(trace, position)
     with pytest.raises(ValueError, match="tool"):
-        read(trace, 0, tool="ookla")
+        observed_conditions(trace, 0, tool="ookla")
 
 
 # --- Task generator -------------------------------------------------------

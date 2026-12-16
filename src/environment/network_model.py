@@ -23,15 +23,14 @@ Assumptions and limitations
   start (no TCP slow start). This makes SMALL transfers look faster than reality.
 * Conditions stay constant during one task.
 
-Two views of the network
-------------------------
-* ``measured_conditions``: what the link really did in a cycle. Use it to work
-  out what an offloaded task experiences.
-* ``observed_conditions``: what was already known when the cycle started. Use it
-  for decisions. Using the measured view there would leak future information.
+Reading conditions from the trace
+---------------------------------
+``observed_conditions`` returns what was already known when a cycle started,
+for decisions. What an offloaded task actually experiences comes from
+``NetworkTrace.realized`` in ``network_trace.py``.
 
-Both return None when there is no trustworthy value. They never substitute zero,
-an average, or a result from the other measurement tool.
+``observed_conditions`` returns None when there is no trustworthy value. It
+never substitutes zero, an average, or a result from the other measurement tool.
 """
 
 from dataclasses import dataclass
@@ -87,19 +86,6 @@ def network_time(input_mb: float, output_mb: float, conditions: NetworkCondition
         download_s=transfer_time_s(output_mb, conditions.download_mbps),
         rtt_s=conditions.rtt_ms / MS_PER_S,
     )
-
-
-def measured_conditions(
-    trace: pd.DataFrame, position: int, tool: str = "speedtest"
-) -> NetworkConditions | None:
-    """Return what was measured during the cycle at row ``position``.
-
-    Returns None if that cycle has no successful throughput test. This is the
-    case for about 80% of cycles, because tests only run every fifth cycle.
-    """
-    _check_request(trace, position, tool)
-    row = trace.iloc[position]
-    return _conditions_or_none(row[f"{tool}_ul_mbps"], row[f"{tool}_dl_mbps"], row["rtt_ms"])
 
 
 def observed_conditions(
