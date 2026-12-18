@@ -16,7 +16,7 @@ def make_trace(n_cycles=40, changes=None, run_id="may_2026"):
     """One cycle per minute and a throughput test every fifth cycle.
 
     The link is constant: 40 Mbps up, 80 Mbps down and 40 ms RTT. ``changes``
-    maps (cycle, column) to another value. The "_prev" columns come from the
+    maps (cycle, column) to another value. The ``_prev`` columns come from the
     real pipeline code, after the changes have been applied.
     """
     start = pd.Timestamp("2026-05-11T12:00:00Z")

@@ -8,8 +8,8 @@ AAU University Project on Resource Aware computation offloading using LEO Satell
 A resource-constrained device (an IoT node, drone, robot, vehicle or phone)
 receives computation tasks. For each task it decides to either:
 
-- **run it locally** on its own CPU, or
-- **offload it** over a Starlink (LEO satellite) link to a terrestrial edge server.
+- run it locally on its own CPU, or
+- offload it over a Starlink (LEO satellite) link to a terrestrial edge server.
 
 The satellite only carries data; it never computes. A PPO agent learns this
 binary decision and is compared with simple rule-based policies.
@@ -164,7 +164,7 @@ Main metrics (`src/evaluation/metrics.py`):
 - share of tasks offloaded
 - resource utilisation
 
-The comparison with `queue_aware` is paired by episode. Its 95% interval is an
+The comparison with the queue-aware rule is paired by episode. Its 95% interval is an
 approximate normal interval over episodes only, not over training seeds.
 
 ## Preliminary validation results
